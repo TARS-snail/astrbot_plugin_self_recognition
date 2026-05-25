@@ -1,6 +1,6 @@
 # 角色认知插件
 
-[![Version](https://img.shields.io/badge/version-2.1.5-blue.svg)](https://github.com/TARS-snail/astrbot_plugin_self_recognition)
+[![Version](https://img.shields.io/badge/version-2.2.0-blue.svg)](https://github.com/TARS-snail/astrbot_plugin_self_recognition)
 [![AstrBot](https://img.shields.io/badge/AstrBot-3.5+-green.svg)](https://github.com/AstrBotDevs/AstrBot-desktop)
 
 > 让 AI 认识自己和其他角色的形象，自动识别图片中的角色并以自然方式回应
@@ -136,6 +136,13 @@ astrbot_plugin_self_recognition/
 
 ## 🔄 更新日志
 
+### v2.2.0
+- 🐛 **统一识别逻辑，修复同图反复识别失败**：将自我识别和角色识别的特征提取 prompt、缓存机制、颜色验证逻辑完全统一，解决"认识角色后同一张图发回去认不出来"的问题
+  - 统一特征提取入口，确保认识自己/认识角色/自动识别时视觉模型输出格式一致
+  - 统一颜色特征缓存到 `milvus_manager`，消除两套缓存的数据不一致
+  - 统一颜色验证逻辑（发色/眼白/眼瞳/种族特征四重验证），自己和角色识别共用同一套 `_verify_color_features` 方法
+  - 修复缓存条件 bug：原 `eye_color` 键名错误，已修正为 `eye_pupil_color`
+
 ### v2.1.5
 - 🐛 **修正会话控制**：参考 AstrBot 官方文档规范，将 `event.stop_event()` 移到 `finally` 块中，确保异常时事件也能正确停止
 
@@ -200,7 +207,9 @@ A: 支持所有 OpenAI 兼容的 Embedding API，推荐使用阿里云 DashScope
 
 ## 📄 许可证
 
-MIT License
+本插件采用 [GNU Affero General Public License v3.0 (AGPL-3.0)](./LICENSE) 开源许可。
+
+> AGPL-3.0 要求：如果你修改了本插件并在网络服务中使用（如部署 AstrBot 机器人），必须向用户公开源代码。详见 [LICENSE](./LICENSE) 全文。
 
 ## 🙏 致谢
 

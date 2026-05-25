@@ -150,10 +150,11 @@ class ImageProcessor:
     
     async def analyze_image_for_recognition(self, image_base64: str) -> str:
         """
-        分析图片用于识别匹配
+        分析图片用于识别匹配（统一入口，认识自己/认识角色/自动识别都走这里）
         
         Args:
             image_base64: 图片的 base64 编码
+            character_name: 角色名称（可选，用于认识自己时留空）
             
         Returns:
             特征描述文本
@@ -161,7 +162,8 @@ class ImageProcessor:
         if not self.vision_provider_id:
             raise ValueError("未配置视觉模型提供商")
         
-        prompt = """请描述这张二次元图片中角色的核心识别特征，按以下格式输出：
+        name_hint = f"（角色名：{character_name}）" if character_name else ""
+        prompt = f"""请描述这张二次元图片中角色的核心识别特征{name_hint}，按以下格式输出：
 
 【发色】（如金色、黑色、蓝色、粉色、银色等，如有渐变或挑染请说明）
 【发型】（如双马尾、单麻花辫、披肩发、短发、长发、刘海样式等）
@@ -184,6 +186,31 @@ class ImageProcessor:
         except Exception as e:
             logger.error(f"[角色认知] 识别分析失败: {e}")
             return ""
+    
+    async def analyze_self_image(self, image_base64: str) -> str:
+        """
+        分析自己的形象图片，提取特征（已统一走 analyze_image_for_recognition）
+        
+        Args:
+            image_base64: 图片的 base64 编码
+            
+        Returns:
+            特征描述文本
+        """
+        return await self.analyze_image_for_recognition(image_base64, character_name="")
+    
+    async def analyze_character_image(self, image_base64: str, character_name: str = "") -> str:
+        """
+        分析角色形象图片，提取特征（已统一走 analyze_image_for_recognition）
+        
+        Args:
+            image_base64: 图片的 base64 编码
+            character_name: 角色名称
+            
+        Returns:
+            特征描述文本
+        """
+        return await self.analyze_image_for_recognition(image_base64, character_name=character_name)
     
     async def analyze_image_content(self, image_base64: str) -> str:
         """

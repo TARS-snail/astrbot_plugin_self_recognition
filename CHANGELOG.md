@@ -1,5 +1,22 @@
 # 更新日志
 
+## [2.2.0] - 2026-05-25
+
+### 重要变更
+- **许可证变更**：从 MIT License 变更为 **GNU Affero General Public License v3.0 (AGPL-3.0)**
+  - 采用 AGPL-3.0 以保障开源生态：若修改本插件并在网络服务中使用，需向用户公开源代码
+  - 详见项目根目录 [LICENSE](./LICENSE) 文件
+
+### 修复
+- **统一角色识别逻辑**：修复"认识角色之后同一张图发回去认不出来"的问题
+  - 根因：自我识别和角色识别的特征提取、缓存机制、验证逻辑各自独立，导致行为不一致
+  - `image_processor.py`：将 `analyze_self_image`、`analyze_character_image`、`analyze_image_for_recognition` 三个方法统一为同一个 prompt 模板和调用入口，确保认识自己/认识角色/自动识别时视觉模型输出格式完全一致
+  - `self_recognition.py` & `character_recognition.py`：提取统一的 `_verify_color_features` 方法，自己和角色识别共用同一套颜色特征验证逻辑（发色/眼白/眼瞳/种族特征四重验证）
+  - 缓存机制统一：颜色特征缓存全部集中到 `milvus_manager.color_features_cache`，使用带标签的缓存键（`{session_id}_self` 和 `{session_id}_{character_name}`），消除两套缓存导致的数据不一致
+  - 修复缓存条件 bug：原代码使用 `color_features.get("eye_color")` 判断，但正确键名应为 `eye_pupil_color`，导致缓存经常无法写入，识别时跳过颜色验证
+
+---
+
 ## [2.1.5] - 2026-05-09
 
 ### 修复

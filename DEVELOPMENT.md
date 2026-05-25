@@ -110,6 +110,11 @@ reply = await self_handler.generate_self_response(
 context = await self_handler._get_recent_context(event, max_turns=5)
 ```
 
+**识别逻辑（v2.2.0+）：**
+- 与角色识别共用统一的 `_verify_color_features` 方法，确保自己和角色的颜色验证标准完全一致
+- 颜色特征缓存键格式：`{session_id}_self`
+- 四重特征验证：发色、眼白颜色、眼瞳颜色、种族特征
+
 **回复生成特点（v2.1.4+）：**
 - **视觉转述**：将视觉模型识别结果以"你看到的画面：..."的方式传入，模拟 AI 亲眼看到场景
 - 自动获取最近 5 条对话历史，参照上下文生成回复
@@ -153,6 +158,12 @@ character_list = await character_handler.list_known_characters(event)
 # 获取最近对话上下文
 context = await character_handler._get_recent_context(event, max_turns=5)
 ```
+
+**识别逻辑（v2.2.0+）：**
+- 与自我识别共用统一的 `_verify_color_features` 方法，确保角色和自己的颜色验证标准完全一致
+- 颜色特征缓存已统一到 `milvus_manager`，不再使用独立的 `character_color_cache`
+- 颜色特征缓存键格式：`{session_id}_{character_name}`
+- 四重特征验证：发色、眼白颜色、眼瞳颜色、种族特征
 
 **回复生成特点（v2.1.4+）：**
 - **视觉转述**：将视觉模型识别结果以"你看到的画面：..."的方式传入，模拟 AI 亲眼看到场景
@@ -256,11 +267,11 @@ context = await character_handler._get_recent_context(event, max_turns=5)
 
 ### 自定义特征提取
 
-修改 `image_processor.py` 中的 `analyze_self_image` 或 `analyze_character_image` 方法的 prompt。
+修改 `image_processor.py` 中的 `analyze_image_for_recognition` 方法的 prompt（v2.2.0+ 已统一为单一入口）。
 
 ### 调整识别策略
 
-修改 `self_recognition.py` 和 `character_recognition.py` 中的 `process_image_for_*` 方法。
+修改 `self_recognition.py` 和 `character_recognition.py` 中的 `process_image_for_*` 方法，或调整 `_verify_color_features` 中的阈值逻辑。
 
 ## 注意事项
 
@@ -268,3 +279,4 @@ context = await character_handler._get_recent_context(event, max_turns=5)
 2. **Milvus 认证**：根据部署方式选择正确的认证方式（Token 或用户名密码）
 3. **视觉模型**：必须选择支持多模态的模型
 4. **会话隔离**：记忆数据按 `session_id` 隔离，不同用户的数据互不干扰
+5. **许可证合规**：本插件采用 AGPL-3.0 许可证，修改后若在网络服务中使用需公开源代码

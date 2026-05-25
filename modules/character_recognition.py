@@ -31,8 +31,7 @@ class CharacterRecognitionHandler:
         self.milvus_manager = milvus_manager
         self.image_processor = image_processor
         
-        # 角色颜色特征缓存 (session_id + character_name -> color_features)
-        self.character_color_cache = {}
+        # 注意：颜色特征缓存已统一到 milvus_manager，不再使用独立的 character_color_cache
     
     async def handle_teach_character(self, event: AstrMessageEvent):
         """
@@ -130,12 +129,12 @@ class CharacterRecognitionHandler:
                     controller.keep(timeout=120, reset_timeout=True)
                     return
                 
-                # 提取颜色特征并缓存
+                # 提取颜色特征并缓存（统一到 milvus_manager，与 self_recognition 一致）
                 color_features = await self.image_processor.extract_color_features(feature_desc)
                 session_id = img_event.unified_msg_origin
                 cache_key = f"{session_id}_{character_name}"
-                if color_features.get("hair_color") or color_features.get("eye_color"):
-                    self.character_color_cache[cache_key] = color_features
+                if color_features.get("hair_color") or color_features.get("eye_pupil_color"):
+                    self.milvus_manager.update_color_cache(cache_key, color_features)
                     logger.info(f"[角色认知] 角色颜色特征缓存: {cache_key} -> {color_features}")
                 
                 # 存储到 Milvus
@@ -167,7 +166,7 @@ class CharacterRecognitionHandler:
     
     async def process_image_for_character(self, event: AstrMessageEvent, img_base64: str, session_id: str, feature_desc: str = None):
         """
-        处理图片，检测是否包含已认识的角色
+        处理图片，检测是否包含已认识的角色（与自我识别使用统一的验证逻辑）
         
         Args:
             event: 消息事件
@@ -204,6 +203,9 @@ class CharacterRecognitionHandler:
                 logger.info("[角色认知] 未匹配到任何角色")
                 return False, None, None
             
+            # 提取当前图片颜色特征（只提取一次）
+            current_color_features = await self.image_processor.extract_color_features(feature_desc)
+            
             # 遍历匹配结果，找到第一个通过颜色检查的角色
             for memory in memories:
                 if memory["score"] < self.image_processor.similarity_threshold:
@@ -213,16 +215,14 @@ class CharacterRecognitionHandler:
                 if not character_name:
                     continue
                 
-                # 颜色特征检查
-                current_color_features = await self.image_processor.extract_color_features(feature_desc)
                 cache_key = f"{session_id}_{character_name}"
-                stored_color_features = self.character_color_cache.get(cache_key, {})
+                stored_color_features = self.milvus_manager.get_color_cache(cache_key)
                 
                 # 如果缓存为空，从数据库存储的记忆文本中提取颜色特征
                 if not stored_color_features and memory.get("text"):
                     stored_color_features = await self.image_processor.extract_color_features(memory["text"])
                     if stored_color_features:
-                        self.character_color_cache[cache_key] = stored_color_features
+                        self.milvus_manager.update_color_cache(cache_key, stored_color_features)
                         logger.info(f"[角色认知] 角色 {character_name} 从数据库记忆中提取颜色特征: {stored_color_features}")
                 
                 logger.info(f"[角色认知] 角色 {character_name} 颜色检查: 当前 {current_color_features}, 存储 {stored_color_features}")
@@ -230,65 +230,15 @@ class CharacterRecognitionHandler:
                 # 如果存储的颜色特征仍然为空，跳过颜色检查（无法验证）
                 if not stored_color_features:
                     logger.warning(f"[角色认知] 角色 {character_name} 无法获取存储的颜色特征，跳过颜色验证")
-                    # 直接返回匹配结果
                     logger.info(f"[角色认知] 角色匹配成功！角色: {character_name}, 相似度: {memory['score']}")
                     return True, character_name, memory["text"]
                 
-                # 检查发色相似度
-                hair_similarity = 1.0
-                if current_color_features.get("hair_color") and stored_color_features.get("hair_color"):
-                    hair_similarity = self.image_processor.calculate_color_similarity(
-                        current_color_features["hair_color"],
-                        stored_color_features["hair_color"]
-                    )
+                # 统一执行颜色特征验证（与自我识别完全一致）
+                color_check_passed = await self._verify_color_features(
+                    current_color_features, stored_color_features, character_name
+                )
                 
-                # 检查眼白颜色相似度
-                eye_white_similarity = 1.0
-                if current_color_features.get("eye_white_color") and stored_color_features.get("eye_white_color"):
-                    eye_white_similarity = self.image_processor.calculate_color_similarity(
-                        current_color_features["eye_white_color"],
-                        stored_color_features["eye_white_color"]
-                    )
-                
-                # 检查眼瞳颜色相似度
-                eye_pupil_similarity = 1.0
-                if current_color_features.get("eye_pupil_color") and stored_color_features.get("eye_pupil_color"):
-                    eye_pupil_similarity = self.image_processor.calculate_color_similarity(
-                        current_color_features["eye_pupil_color"],
-                        stored_color_features["eye_pupil_color"]
-                    )
-                # 兼容旧格式
-                elif current_color_features.get("eye_color") and stored_color_features.get("eye_color"):
-                    eye_pupil_similarity = self.image_processor.calculate_color_similarity(
-                        current_color_features["eye_color"],
-                        stored_color_features["eye_color"]
-                    )
-                
-                # 检查种族特征相似度
-                racial_similarity = 1.0
-                current_racial = current_color_features.get("racial_features", "")
-                stored_racial = stored_color_features.get("racial_features", "")
-                if current_racial or stored_racial:
-                    # 如果一方有种族特征，另一方没有，需要检查
-                    if (current_racial and not stored_racial) or (not current_racial and stored_racial):
-                        # 检查是否为"无"或空
-                        if current_racial not in ["无", ""] or stored_racial not in ["无", ""]:
-                            racial_similarity = 0.0
-                    elif current_racial and stored_racial:
-                        # 双方都有种族特征，计算相似度
-                        if current_racial not in ["无", ""] and stored_racial not in ["无", ""]:
-                            racial_similarity = self.image_processor.calculate_feature_similarity(
-                                current_racial,
-                                stored_racial
-                            )
-                
-                logger.info(f"[角色认知] 角色 {character_name} 特征相似度: 发色 {hair_similarity:.2f}, 眼白 {eye_white_similarity:.2f}, 眼瞳 {eye_pupil_similarity:.2f}, 种族 {racial_similarity:.2f}")
-                
-                # 如果所有特征检查都通过，返回匹配结果
-                if (hair_similarity >= self.image_processor.hair_color_threshold and 
-                    eye_white_similarity >= self.image_processor.eye_white_threshold and
-                    eye_pupil_similarity >= self.image_processor.eye_pupil_threshold and
-                    racial_similarity >= self.image_processor.racial_feature_threshold):
+                if color_check_passed:
                     logger.info(f"[角色认知] 角色匹配成功！角色: {character_name}, 相似度: {memory['score']}")
                     return True, character_name, memory["text"]
             
@@ -298,6 +248,78 @@ class CharacterRecognitionHandler:
         except Exception as e:
             logger.error(f"[角色认知] 角色识别异常: {e}")
             return False, None, None
+    
+    async def _verify_color_features(self, current: dict, stored: dict, label: str = "") -> bool:
+        """
+        统一的颜色特征验证逻辑（自己和角色识别共用）
+        
+        Args:
+            current: 当前图片提取的颜色特征
+            stored: 存储的颜色特征
+            label: 日志标签
+            
+        Returns:
+            是否通过验证
+        """
+        # 检查发色相似度
+        hair_similarity = 1.0
+        if current.get("hair_color") and stored.get("hair_color"):
+            hair_similarity = self.image_processor.calculate_color_similarity(
+                current["hair_color"], stored["hair_color"]
+            )
+        
+        # 检查眼白颜色相似度
+        eye_white_similarity = 1.0
+        if current.get("eye_white_color") and stored.get("eye_white_color"):
+            eye_white_similarity = self.image_processor.calculate_color_similarity(
+                current["eye_white_color"], stored["eye_white_color"]
+            )
+        
+        # 检查眼瞳颜色相似度
+        eye_pupil_similarity = 1.0
+        if current.get("eye_pupil_color") and stored.get("eye_pupil_color"):
+            eye_pupil_similarity = self.image_processor.calculate_color_similarity(
+                current["eye_pupil_color"], stored["eye_pupil_color"]
+            )
+        # 兼容旧格式
+        elif current.get("eye_color") and stored.get("eye_color"):
+            eye_pupil_similarity = self.image_processor.calculate_color_similarity(
+                current["eye_color"], stored["eye_color"]
+            )
+        
+        # 检查种族特征相似度
+        racial_similarity = 1.0
+        current_racial = current.get("racial_features", "")
+        stored_racial = stored.get("racial_features", "")
+        if current_racial or stored_racial:
+            if (current_racial and not stored_racial) or (not current_racial and stored_racial):
+                if current_racial not in ["无", ""] or stored_racial not in ["无", ""]:
+                    racial_similarity = 0.0
+            elif current_racial and stored_racial:
+                if current_racial not in ["无", ""] and stored_racial not in ["无", ""]:
+                    racial_similarity = self.image_processor.calculate_feature_similarity(
+                        current_racial, stored_racial
+                    )
+        
+        logger.info(
+            f"[角色认知] {label}特征相似度: 发色 {hair_similarity:.2f}, "
+            f"眼白 {eye_white_similarity:.2f}, 眼瞳 {eye_pupil_similarity:.2f}, 种族 {racial_similarity:.2f}"
+        )
+        
+        if hair_similarity < self.image_processor.hair_color_threshold:
+            logger.info(f"[角色认知] {label}发色不匹配")
+            return False
+        if eye_white_similarity < self.image_processor.eye_white_threshold:
+            logger.info(f"[角色认知] {label}眼白颜色不匹配")
+            return False
+        if eye_pupil_similarity < self.image_processor.eye_pupil_threshold:
+            logger.info(f"[角色认知] {label}眼瞳颜色不匹配")
+            return False
+        if racial_similarity < self.image_processor.racial_feature_threshold:
+            logger.info(f"[角色认知] {label}种族特征不匹配")
+            return False
+        
+        return True
     
     async def _get_recent_context(self, event: AstrMessageEvent, max_turns: int = 5) -> str:
         """
