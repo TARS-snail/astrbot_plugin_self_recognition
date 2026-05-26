@@ -1,5 +1,16 @@
 # 更新日志
 
+## [2.2.1] - 2026-05-26
+
+### 修复
+- **修复自动识别时 `character_name` 未定义错误**
+  - 根因：`image_processor.py` 的 `analyze_image_for_recognition` 方法签名缺少 `character_name` 参数，但方法内部第 165 行直接引用了该变量
+  - 当 `main.py` 的自动识别流程直接调用 `analyze_image_for_recognition(img_base64)` 时（不带 `character_name` 参数），触发 `NameError: name 'character_name' is not defined`
+  - 修复：为 `analyze_image_for_recognition` 添加默认参数 `character_name: str = ""`
+  - 同时兼容 `analyze_self_image` 和 `analyze_character_image` 的调用方式
+
+---
+
 ## [2.2.0] - 2026-05-25
 
 ### 重要变更

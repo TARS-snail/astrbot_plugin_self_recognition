@@ -1,6 +1,6 @@
 # 角色认知插件
 
-[![Version](https://img.shields.io/badge/version-2.2.0-blue.svg)](https://github.com/TARS-snail/astrbot_plugin_self_recognition)
+[![Version](https://img.shields.io/badge/version-2.2.1-blue.svg)](https://github.com/TARS-snail/astrbot_plugin_self_recognition)
 [![AstrBot](https://img.shields.io/badge/AstrBot-3.5+-green.svg)](https://github.com/AstrBotDevs/AstrBot-desktop)
 
 > 让 AI 认识自己和其他角色的形象，自动识别图片中的角色并以自然方式回应
@@ -135,6 +135,9 @@ astrbot_plugin_self_recognition/
 ```
 
 ## 🔄 更新日志
+
+### v2.2.1
+- 🐛 **修复自动识别时 `character_name` 未定义错误**：`analyze_image_for_recognition` 方法缺少 `character_name` 参数，导致自动识别图片流程中触发 `NameError`
 
 ### v2.2.0
 - 🐛 **统一识别逻辑，修复同图反复识别失败**：将自我识别和角色识别的特征提取 prompt、缓存机制、颜色验证逻辑完全统一，解决"认识角色后同一张图发回去认不出来"的问题

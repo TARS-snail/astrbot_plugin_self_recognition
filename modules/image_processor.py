@@ -148,7 +148,7 @@ class ImageProcessor:
             logger.error(f"[角色认知] 人物检测失败: {e}")
             return False
     
-    async def analyze_image_for_recognition(self, image_base64: str) -> str:
+    async def analyze_image_for_recognition(self, image_base64: str, character_name: str = "") -> str:
         """
         分析图片用于识别匹配（统一入口，认识自己/认识角色/自动识别都走这里）
         
