@@ -1,7 +1,7 @@
 name: astrbot_plugin_self_recognition
 display_name: 角色认知
-version: 2.2.1
-description: 让 AI 认识自己和其他角色的形象，自动识别图片中的角色并以自然方式回应
+version: 3.0.0
+description: 让 AI 认识自己和其他角色的形象，自动识别图片中的角色并以自然方式回应；支持多模态直连识别、多角度强化学习与 WebUI 角色管理
 author: TARS_snail
 dependencies:
   - pymilvus

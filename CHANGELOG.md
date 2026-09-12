@@ -1,5 +1,53 @@
 # 更新日志
 
+## [3.0.0] - 2026-09-12
+
+### 新增
+- **多模态主模型直连识别**：当主模型支持多模态（`provider_config.modalities` 含 `image`）时，不再把图片转发给独立的视觉模型做文字转述，而是直接把图片作为视觉输入交给主模型，识别与回复都由主模型完成
+  - 新增 `modules/vision_router.py`：`provider_supports_image` / `get_main_model_info` / `resolve_vision_provider_id`；未配置模态（`None` 或 `[]`）时按 AstrBot 约定视为支持
+  - 新增配置项 `prefer_main_model_vision`（默认开启），关闭后始终使用 `vision_provider_id` 配置的视觉模型
+  - `vision_provider_id` 降级为"主模型不支持多模态"时的回退方案
+- **多角度强化（在线学习）**：同一个角色可以记住多个角度/画风的原型，识别时任一角度通过颜色校验即命中
+  - 新增 `modules/recognizer.py`：`CharacterRecognizer` 把"分组检索 → 多原型颜色校验 → 匹配后强化"整合成一条统一流程，取代原先"先查自己、再查角色"的两次独立检索
+  - 新增 `MatchResult` 数据类，返回命中角色、命中原型、相似度与该角色的原型总数
+  - 识别成功后（默认相似度 ≥ 0.92）自动把当前特征作为该角色的新角度写入；与已有原型相似度 ≥ 0.97 视为同一角度不重复新增，达到单角色原型上限（默认 12）时替换最早的一条
+  - 新增配置项 `reinforce_on_match`（默认开启）、`reinforce_min_score`（默认 0.92）、`dedupe_similarity_threshold`（默认 0.97）、`max_prototypes_per_character`（默认 12）
+- **WebUI 角色管理页面**：新增 `modules/web_api.py` 与 `pages/characters/`，可在 AstrBot WebUI 中管理所有会话的角色记忆
+  - 概览统计、按会话/类型/关键字筛选、编辑角色名与特征、批量删除
+  - 支持上传图片自动提取特征新增角色，或手动填写特征描述
+  - 后端基于 `context.register_web_api()` + `astrbot.api.web` helper，前端使用 `window.AstrBotPluginPage` bridge
+- **强锚定格式与回复守卫**：新增 `modules/prompt_anchor.py`
+  - 统一"视觉锚定 + 回复锚定"提示词：声明画面为模型亲眼所见，并用 5 条规则约束第一人称、人设与长度一致、禁止出现"图片/照片/截图"、禁止复述画面描述与特征标签
+  - `enforce_anchored_reply()` 检测违规（元信息词汇 / 特征标签 / 超长）后自动重写一次，仍违规则做确定性清理（删除违规句子，必要时做词汇替换），保证不把违规内容发给用户
+- **MilvusManager 新增读/写辅助方法**（均不抛异常）
+  - `add_memory_with_embedding()`：使用已算好的向量直接写入，不再调用向量模型
+  - `search_grouped()`：按 `character_name` 分组检索，同一角色的多条原型只占一个候选名额；服务端不支持分组时自动退回普通检索 + Python 分组
+  - `query_prototypes()`：查询某个角色（或"自己"）的全部原型，按时间升序
+
+### 变更
+- **识别流程合并为单次遍历**：`on_image_message` 从"人物检测调用 → 特征提取调用 → 查自己 → 查角色"改为一次视觉调用 `analyze_image_for_recognition`（无人物时返回"无人物"）+ 一次向量化 + 一次分组检索
+  - 一次图片消息的模型调用由 2 次视觉 + 1~3 次文本结构化 + 2 次向量降到 1 次视觉 + 1 次向量 + 1 次分组检索（外加一次回复生成）
+- **特征提取输出格式收紧**：`analyze_image_for_recognition` 的提示词改为强制输出固定 6 行【标签】格式，禁止任何额外说明；图片中没有人物时输出"无人物"，识别流程据此跳过向量匹配（`feature_indicates_no_person`）
+- **颜色特征改为纯正则解析**：新增 `image_processor.parse_color_features_from_text()`，按【发色】【发型】【眼白颜色】【眼瞳颜色】【呆毛】【种族特征】标签切分；`extract_color_features()` 优先返回正则结果，只有文本中没有标签时才回退到模型
+- **`/认识自己`、`/认识角色` 支持反复强化**：对同一名称多轮发送不同角度/画风即可持续增强，回复会说明本次是新增/更新/替换，例如 `✅ 已记住 能天使 的第 2 个角度！`、`♻️ …这个角度已经记过啦，已更新该角度的特征（当前共 3 个角度）`、`🔁 …角度已达上限 12，已替换最早记住的一条`
+- **`/角色列表` 显示角度数量**：形如 `• 能天使（5 个角度）`，并统计角色总数与角度记录总数
+- **`/角色认知设置` 增加识别参数**：识别方式（分组检索）、匹配后强化、原型去重阈值、单角色原型上限
+- **`delete_memories()` 新增 `flush` 参数**：识别热路径上的原型替换传 `flush=False`，避免单次 flush 拖慢回复
+- **移除颜色特征缓存**：删除 `MilvusManager.color_features_cache` 及 `update_color_cache` / `get_color_cache`，颜色特征改为正则即时解析，缓存已无必要
+- **`search_memory` / `query_memories` 降级为底层工具方法**：保留但仍可用，主流程不再调用
+- **代码整理**：移除 `image_processor.py` 中被后定义覆盖的重复方法 `analyze_self_image` / `analyze_character_image`
+
+### 修复
+- **修复近义色系被判定为不同颜色**：`calculate_color_similarity()` 改为收集描述中出现的全部色系并新增橙/黄两个色系；存储的"橙黄色（…接近琥珀色）"与查询的"琥珀色"从 0.30 提升到 0.80，解决同一角色换画师就被判为不匹配的问题
+- **修复同一角色多条记录互相挤占**：原先普通 `top_k=3` 检索可能返回 `[A, A, A]`，其他角色根本没有机会参与匹配；改用分组检索后返回 `[A, B]`，其他角色同样能得到校验机会
+- **多原型兜底**：`_pick_match()` 按分数顺序遍历一个角色的多个原型，第一个通过发色/眼白/眼瞳/种族校验的原型即算命中，任一记住过的角度都能代表该角色
+
+### 说明
+- WebUI 页面依赖 AstrBot 插件 Pages 能力（4.27+）；低版本会自动跳过 `register_web_api` 注册，指令功能不受影响
+- `check_if_image_has_person` 保留为可选辅助方法，主流程不再调用（是否有人物由一次视觉调用的"无人物"结果判定）
+
+---
+
 ## [2.2.1] - 2026-05-26
 
 ### 修复

@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <title>角色管理</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="app-header">
+        <div class="title-group">
+          <h1>角色管理</h1>
+          <p class="subtitle">管理 AI 认识的自身形象与其他角色</p>
+        </div>
+        <div class="header-actions">
+          <span id="milvus-status" class="status-badge status-unknown">Milvus 状态未知</span>
+          <button id="refresh-btn" class="btn btn-secondary" type="button">刷新</button>
+          <button id="add-btn" class="btn btn-primary" type="button">新增角色</button>
+        </div>
+      </header>
+
+      <div id="notice" class="notice hidden" role="status"></div>
+
+      <section class="stat-grid" aria-label="统计概览">
+        <article class="stat-card">
+          <span class="stat-label">总记录数</span>
+          <span class="stat-value" id="stat-total">-</span>
+        </article>
+        <article class="stat-card">
+          <span class="stat-label">自身形象</span>
+          <span class="stat-value" id="stat-self">-</span>
+        </article>
+        <article class="stat-card">
+          <span class="stat-label">其他角色</span>
+          <span class="stat-value" id="stat-character">-</span>
+        </article>
+        <article class="stat-card">
+          <span class="stat-label">会话数</span>
+          <span class="stat-value" id="stat-sessions">-</span>
+        </article>
+      </section>
+
+      <section class="toolbar" aria-label="筛选条件">
+        <label class="field">
+          <span class="field-label">会话</span>
+          <select id="filter-session">
+            <option value="">全部会话</option>
+          </select>
+        </label>
+        <label class="field">
+          <span class="field-label">类型</span>
+          <select id="filter-type">
+            <option value="">全部</option>
+            <option value="self">自身</option>
+            <option value="character">角色</option>
+          </select>
+        </label>
+        <label class="field field-grow">
+          <span class="field-label">关键字</span>
+          <input id="filter-keyword" type="search" placeholder="搜索角色名或特征描述" />
+        </label>
+        <div class="toolbar-actions">
+          <button id="batch-delete-btn" class="btn btn-danger" type="button" disabled>
+            删除选中 (<span id="selected-count">0</span>)
+          </button>
+        </div>
+      </section>
+
+      <section class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th class="col-check">
+                <input id="check-all" type="checkbox" aria-label="全选当前列表" />
+              </th>
+              <th class="col-type">类型</th>
+              <th class="col-name">角色名</th>
+              <th class="col-session">会话</th>
+              <th class="col-text">特征描述</th>
+              <th class="col-time">时间</th>
+              <th class="col-actions">操作</th>
+            </tr>
+          </thead>
+          <tbody id="table-body"></tbody>
+        </table>
+        <div id="empty-state" class="empty-state hidden">暂无角色数据</div>
+      </section>
+    </div>
+
+    <dialog id="edit-dialog" class="dialog">
+      <form class="dialog-form" id="edit-form">
+        <h2 class="dialog-title">编辑角色</h2>
+        <input id="edit-id" type="hidden" />
+        <label class="field">
+          <span class="field-label">角色名</span>
+          <input id="edit-name" type="text" autocomplete="off" />
+        </label>
+        <label class="field">
+          <span class="field-label">特征描述</span>
+          <textarea id="edit-text" rows="8"></textarea>
+        </label>
+        <p class="hint" id="edit-hint"></p>
+        <p class="dialog-status hidden" id="edit-status" role="status"></p>
+        <div class="dialog-actions">
+          <button type="button" class="btn btn-secondary" data-close-dialog>取消</button>
+          <button type="submit" class="btn btn-primary" id="edit-save">保存</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="add-dialog" class="dialog">
+      <form class="dialog-form" id="add-form">
+        <h2 class="dialog-title">新增角色</h2>
+        <label class="field">
+          <span class="field-label">会话</span>
+          <input
+            id="add-session"
+            type="text"
+            list="session-options"
+            placeholder="选择已有会话或输入会话 ID"
+            autocomplete="off"
+          />
+          <datalist id="session-options"></datalist>
+        </label>
+        <label class="field">
+          <span class="field-label">类型</span>
+          <select id="add-type">
+            <option value="self">自身形象</option>
+            <option value="character">其他角色</option>
+          </select>
+        </label>
+        <label class="field">
+          <span class="field-label">角色名</span>
+          <input id="add-name" type="text" autocomplete="off" placeholder="例如：初音未来" />
+        </label>
+        <fieldset class="field source-field">
+          <legend class="field-label">图片来源</legend>
+          <label class="radio">
+            <input type="radio" name="add-source" value="upload" checked />
+            <span>上传图片（自动识别并提取特征）</span>
+          </label>
+          <label class="radio">
+            <input type="radio" name="add-source" value="manual" />
+            <span>手动填写特征描述</span>
+          </label>
+        </fieldset>
+        <div id="upload-section" class="source-section">
+          <input id="add-file" type="file" accept=".jpg,.jpeg,.png,.webp,.gif,.bmp" />
+          <p class="hint">视觉模型分析可能需要数秒，请耐心等待。</p>
+        </div>
+        <div id="manual-section" class="source-section hidden">
+          <textarea id="add-text" rows="8" placeholder="【发色】…&#10;【发型】…&#10;【眼瞳颜色】…"></textarea>
+        </div>
+        <p class="dialog-status hidden" id="add-status" role="status"></p>
+        <div class="dialog-actions">
+          <button type="button" class="btn btn-secondary" data-close-dialog>取消</button>
+          <button type="submit" class="btn btn-primary" id="add-save">保存</button>
+        </div>
+      </form>
+    </dialog>
+
+    <div id="toast-container" class="toast-container" aria-live="polite"></div>
+    <div id="loading-overlay" class="loading-overlay hidden" role="alert">
+      <div class="spinner" aria-hidden="true"></div>
+      <p id="loading-text">处理中…</p>
+    </div>
+
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>

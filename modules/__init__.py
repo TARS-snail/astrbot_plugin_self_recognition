@@ -3,12 +3,23 @@
 """
 from .milvus_manager import MilvusManager
 from .image_processor import ImageProcessor
+from .vision_router import (
+    get_main_model_info,
+    provider_supports_image,
+    resolve_vision_provider_id,
+)
+from .prompt_anchor import build_vision_prompt, enforce_anchored_reply
+from .recognizer import CharacterRecognizer, MatchResult
 from .self_recognition import SelfRecognitionHandler
 from .character_recognition import CharacterRecognitionHandler
+from .web_api import CharacterWebAPI
 
 __all__ = [
     'MilvusManager',
-    'ImageProcessor', 
+    'ImageProcessor',
+    'CharacterRecognizer',
+    'MatchResult',
     'SelfRecognitionHandler',
-    'CharacterRecognitionHandler'
+    'CharacterRecognitionHandler',
+    'CharacterWebAPI',
 ]

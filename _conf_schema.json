@@ -1,9 +1,15 @@
 {
   "vision_provider_id": {
-    "description": "视觉模型提供商（用于分析图片特征）",
+    "description": "视觉模型提供商（主模型不支持多模态时的回退方案）",
     "type": "string",
     "_special": "select_provider",
-    "hint": "请选择一个支持多模态（看图）的 LLM 提供商，如 qwen-vl-plus、gpt-4-vision 等"
+    "hint": "请选择一个支持多模态（看图）的 LLM 提供商，如 qwen-vl-plus、gpt-4-vision 等。当主模型本身支持多模态且开启下方选项时，此项不会生效，可作为兜底保留"
+  },
+  "prefer_main_model_vision": {
+    "description": "优先使用多模态主模型识图",
+    "type": "bool",
+    "default": true,
+    "hint": "开启后，若当前会话的聊天模型支持图片输入，则由主模型直接看图完成识别与回复，不再转发给上方配置的视觉模型；关闭后始终使用配置的视觉模型转述画面"
   },
   "embedding_api_key": {
     "description": "自定义向量模型 API Key（必填）",
@@ -97,5 +103,29 @@
     "type": "float",
     "default": 0.8,
     "hint": "种族特征（猫耳、尾巴等）相似度低于此阈值时，判定为不是同一角色"
+  },
+  "reinforce_on_match": {
+    "description": "识别成功后自动强化角色记忆",
+    "type": "bool",
+    "default": true,
+    "hint": "开启后，每次成功识别到某个角色（通过颜色校验且相似度足够高）时，会把这次看到的特征作为该角色的新角度存下来，越用越准"
+  },
+  "reinforce_min_score": {
+    "description": "触发自动强化的最低相似度 (0-1)",
+    "type": "float",
+    "default": 0.92,
+    "hint": "只有相似度高于此值才会把当前特征写入记忆，避免把错误识别结果学进去；建议不低于 0.9"
+  },
+  "dedupe_similarity_threshold": {
+    "description": "原型去重相似度阈值 (0-1)",
+    "type": "float",
+    "default": 0.97,
+    "hint": "新特征与已有原型的相似度高于此值时视为重复，不再新增记录（避免同一角度反复堆叠）"
+  },
+  "max_prototypes_per_character": {
+    "description": "每个角色最多保留的原型数量（0 表示不限制）",
+    "type": "int",
+    "default": 12,
+    "hint": "超出上限时会替换掉最早的一条原型，避免单个角色无限堆叠记录"
   }
 }
