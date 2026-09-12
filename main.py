@@ -28,7 +28,13 @@ from .modules.self_recognition import SelfRecognitionHandler
 from .modules.character_recognition import CharacterRecognitionHandler
 from .modules.prompt_anchor import build_vision_prompt, enforce_anchored_reply
 from .modules.vision_router import get_main_model_info
-from .modules.web_api import CharacterWebAPI
+
+try:
+    # WebUI 后端依赖 astrbot.api.web（AstrBot 4.27+）；旧版本缺失时降级为仅指令功能
+    from .modules.web_api import CharacterWebAPI
+except Exception as _web_api_error:
+    CharacterWebAPI = None
+    logger.warning(f"[角色认知] 当前 AstrBot 不支持插件 Pages，将跳过 WebUI 后端: {_web_api_error}")
 
 PLUGIN_VERSION = "3.0.0"
 
@@ -114,13 +120,13 @@ class SelfRecognitionPlugin(Star):
             recognizer=self.recognizer
         )
 
-        # WebUI 角色管理后台
-        self.web_api = CharacterWebAPI(self)
+        # WebUI 角色管理后台（旧版本 AstrBot 缺少 astrbot.api.web 时为 None）
+        self.web_api = CharacterWebAPI(self) if CharacterWebAPI else None
 
     def _register_web_apis(self):
         """注册插件 Pages 的后端 API（旧版本 AstrBot 不支持时自动跳过）"""
-        if not hasattr(self.context, "register_web_api"):
-            logger.warning("[角色认知] 当前 AstrBot 版本不支持插件 Pages，跳过 WebUI 后端注册")
+        if self.web_api is None or not hasattr(self.context, "register_web_api"):
+            logger.warning("[角色认知] 当前 AstrBot 不支持插件 Pages，跳过 WebUI 后端注册")
             return
         try:
             self.web_api.register_routes()

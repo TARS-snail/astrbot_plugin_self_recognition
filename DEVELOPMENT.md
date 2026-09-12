@@ -23,9 +23,11 @@ astrbot_plugin_self_recognition/
 │       ├── app.js
 │       └── style.css
 ├── _conf_schema.json         # 插件配置模式
-├── metadata.yaml             # 插件元数据
-└── temp/                     # 临时文件目录（运行时创建）
+└── metadata.yaml             # 插件元数据
 ```
+
+> 运行时临时图片存放在 AstrBot 数据目录 `data/plugin_data/astrbot_plugin_self_recognition/temp`，
+> 不写入插件自身目录（插件更新/重装时插件目录会被整体替换）。
 
 ## 模块说明
 

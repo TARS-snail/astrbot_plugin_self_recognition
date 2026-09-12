@@ -45,3 +45,6 @@ env/
 # OS
 .DS_Store
 Thumbs.db
+
+# 运行时临时目录（现已改用 AstrBot data 目录，这里兜底忽略）
+temp/

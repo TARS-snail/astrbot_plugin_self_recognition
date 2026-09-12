@@ -12,7 +12,10 @@ from .prompt_anchor import build_vision_prompt, enforce_anchored_reply
 from .recognizer import CharacterRecognizer, MatchResult
 from .self_recognition import SelfRecognitionHandler
 from .character_recognition import CharacterRecognitionHandler
-from .web_api import CharacterWebAPI
+try:
+    from .web_api import CharacterWebAPI
+except Exception:  # 旧版本 AstrBot 缺少 astrbot.api.web
+    CharacterWebAPI = None
 
 __all__ = [
     'MilvusManager',

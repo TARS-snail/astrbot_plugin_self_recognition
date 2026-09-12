@@ -123,9 +123,30 @@ class ImageProcessor:
         self.racial_feature_threshold = racial_feature_threshold
         self.prefer_main_model_vision = prefer_main_model_vision
 
-        # 临时目录
-        self.temp_dir = Path(__file__).parent.parent / "temp"
-        self.temp_dir.mkdir(parents=True, exist_ok=True)
+        # 临时图片目录（放在 AstrBot 数据目录下，不写入插件自身目录）
+        self.temp_dir = self._resolve_temp_dir()
+
+    @staticmethod
+    def _resolve_temp_dir() -> Path:
+        """
+        解析临时图片目录
+
+        优先使用 AstrBot 的插件数据目录（data/plugin_data/<插件名>/temp），
+        定位失败时回退到系统临时目录，保证插件目录始终是干净的。
+        """
+        plugin_name = Path(__file__).resolve().parent.parent.name
+        try:
+            from astrbot.core.utils.astrbot_path import get_astrbot_plugin_data_path
+
+            temp_dir = Path(get_astrbot_plugin_data_path()) / plugin_name / "temp"
+        except Exception as e:
+            logger.warning(f"[角色认知] 无法定位插件数据目录，临时文件改用系统临时目录: {e}")
+            import tempfile
+
+            temp_dir = Path(tempfile.gettempdir()) / plugin_name / "temp"
+
+        temp_dir.mkdir(parents=True, exist_ok=True)
+        return temp_dir
 
     async def resolve_vision_provider(self, umo: str) -> str:
         """

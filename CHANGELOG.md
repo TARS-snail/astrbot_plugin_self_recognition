@@ -25,6 +25,9 @@
   - `query_prototypes()`：查询某个角色（或"自己"）的全部原型，按时间升序
 
 ### 变更
+- **补齐插件元数据**：`metadata.yaml` 新增 `short_desc`（市场卡片短描述）与 `repo`（仓库地址，指向 GitHub 镜像）
+- `requirements.txt` 行尾统一为 LF（原首行为 CRLF，虽然 pip 能正常解析，但不整洁）
+- `.gitignore` 补充忽略运行时 `temp/` 目录
 - **识别流程合并为单次遍历**：`on_image_message` 从"人物检测调用 → 特征提取调用 → 查自己 → 查角色"改为一次视觉调用 `analyze_image_for_recognition`（无人物时返回"无人物"）+ 一次向量化 + 一次分组检索
   - 一次图片消息的模型调用由 2 次视觉 + 1~3 次文本结构化 + 2 次向量降到 1 次视觉 + 1 次向量 + 1 次分组检索（外加一次回复生成）
 - **特征提取输出格式收紧**：`analyze_image_for_recognition` 的提示词改为强制输出固定 6 行【标签】格式，禁止任何额外说明；图片中没有人物时输出"无人物"，识别流程据此跳过向量匹配（`feature_indicates_no_person`）
@@ -38,6 +41,8 @@
 - **代码整理**：移除 `image_processor.py` 中被后定义覆盖的重复方法 `analyze_self_image` / `analyze_character_image`
 
 ### 修复
+- **旧版本 AstrBot 上插件会整体加载失败**：`main.py` 与 `modules/__init__.py` 无条件导入 `web_api`，而该模块依赖 AstrBot 4.27+ 才提供的 `astrbot.api.web`。现已改为容错导入，缺少该模块时自动降级为"仅指令功能"
+- **临时图片写入了插件自身目录**：`ImageProcessor` 的临时目录由 `<插件目录>/temp` 改为 AstrBot 数据目录 `data/plugin_data/astrbot_plugin_self_recognition/temp`（定位失败时回退系统临时目录）
 - **修复近义色系被判定为不同颜色**：`calculate_color_similarity()` 改为收集描述中出现的全部色系并新增橙/黄两个色系；存储的"橙黄色（…接近琥珀色）"与查询的"琥珀色"从 0.30 提升到 0.80，解决同一角色换画师就被判为不匹配的问题
 - **修复同一角色多条记录互相挤占**：原先普通 `top_k=3` 检索可能返回 `[A, A, A]`，其他角色根本没有机会参与匹配；改用分组检索后返回 `[A, B]`，其他角色同样能得到校验机会
 - **多原型兜底**：`_pick_match()` 按分数顺序遍历一个角色的多个原型，第一个通过发色/眼白/眼瞳/种族校验的原型即算命中，任一记住过的角度都能代表该角色
