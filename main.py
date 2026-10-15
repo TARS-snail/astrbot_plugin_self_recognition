@@ -1,6 +1,6 @@
 """
 角色认知插件 - 主入口
-版本: 3.0.0
+版本: 3.0.1
 作者: TARS_snail
 
 让 AI 认识你希望ta记住的形象，自动知道用户发送的图片中是否有这些角色，并以第一人称回应。
@@ -9,7 +9,7 @@
 """
 import json
 from pathlib import Path
-from typing import List
+from typing import List, Optional
 
 from astrbot.api.event import filter, AstrMessageEvent, MessageChain
 from astrbot.api.star import Context, Star, register
@@ -36,7 +36,7 @@ except Exception as _web_api_error:
     CharacterWebAPI = None
     logger.warning(f"[角色认知] 当前 AstrBot 不支持插件 Pages，将跳过 WebUI 后端: {_web_api_error}")
 
-PLUGIN_VERSION = "3.0.0"
+PLUGIN_VERSION = "3.0.1"
 
 
 @register("astrbot_plugin_self_recognition", "TARS_snail", "角色认知插件——让AI认出图片中的自己和其他角色", PLUGIN_VERSION)
@@ -390,6 +390,27 @@ class SelfRecognitionPlugin(Star):
             logger.error(f"[角色认知] 获取上下文失败: {e}")
             return ""
 
+    async def _get_conversation_id(self, event: AstrMessageEvent) -> Optional[str]:
+        """
+        获取当前会话的对话 ID（cid），用于让 provider 请求关联到当前对话
+
+        注意：关联对话需要的是 cid（UUID），不能传 `event.unified_msg_origin`。
+
+        Args:
+            event: 消息事件
+
+        Returns:
+            当前对话的 cid；取不到时返回 None
+        """
+        try:
+            conv_mgr = self.context.conversation_manager
+            if not conv_mgr:
+                return None
+            return await conv_mgr.get_curr_conversation_id(event.unified_msg_origin)
+        except Exception as e:
+            logger.warning(f"[角色认知] 获取对话 ID 失败: {e}")
+            return None
+
     async def _add_to_conversation_history(self, event: AstrMessageEvent, user_msg_text: str, assistant_msg_text: str):
         """
         将识别结果和回复存入对话历史，解决AI不知道自己看过图片导致对话跳跃的问题
@@ -446,6 +467,7 @@ class SelfRecognitionPlugin(Star):
 
             # 获取最近对话上下文
             recent_context = await self._get_recent_context(event, max_turns=5)
+            curr_cid = await self._get_conversation_id(event)
 
             image_analysis = ""
             if multimodal:
@@ -459,7 +481,7 @@ class SelfRecognitionPlugin(Star):
                     chat_provider_id=main_provider_id,
                     prompt=prompt,
                     image_urls=[img_base64],
-                    conversation_id=event.unified_msg_origin
+                    conversation_id=curr_cid
                 )
             else:
                 # 主模型不支持多模态：由视觉模型转述画面
@@ -474,12 +496,12 @@ class SelfRecognitionPlugin(Star):
                 llm_resp = await self.context.llm_generate(
                     chat_provider_id=provider_id,
                     prompt=prompt,
-                    conversation_id=event.unified_msg_origin
+                    conversation_id=curr_cid
                 )
 
             # 回复格式守卫：违反锚定格式时重写
             reply = await enforce_anchored_reply(
-                self.context, provider_id, (llm_resp.completion_text or "").strip(), event.unified_msg_origin
+                self.context, provider_id, (llm_resp.completion_text or "").strip(), curr_cid
             )
             await event.send(MessageChain([Plain(reply)]))
 

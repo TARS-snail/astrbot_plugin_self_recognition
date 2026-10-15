@@ -1,5 +1,13 @@
 # 更新日志
 
+## [3.0.1] - 2026-10-15
+
+### 修复
+- **修复 AstrBot 4.29.0 及以上版本"发送图片必定失败"的问题**：图片回复把 `unified_msg_origin`（形如 `平台:消息类型:会话`）当作 `conversation_id` 传给 `llm_generate`，而 AstrBot 4.29.0 起会把该值写进 `x-astrbot-conversation-id` 请求头；平台实例 ID 含非 ASCII 字符（如中文）时，httpx 对请求头做 ASCII 编码会抛出 `'ascii' codec can't encode characters in position 0-2: ordinal not in range(128)`，模型请求根本没发出去，用户只会看到"处理图片时出了点问题，稍后再试试吧"
+  - 新增 `_get_conversation_id()`：通过 `conversation_manager.get_curr_conversation_id(umo)` 取当前对话的 cid（UUID，纯 ASCII），与 AstrBot 主流程传入的 `req.conversation.cid` 语义一致
+  - `main.py`、`modules/self_recognition.py`、`modules/character_recognition.py` 共 6 处 `llm_generate(conversation_id=...)` 与 3 处 `enforce_anchored_reply(...)` 改为传递 cid，不再传 `unified_msg_origin`
+  - 平台实例 ID 为纯英文时不会触发，因此该问题只在 AstrBot 4.29.0+ 且平台实例 ID 含非 ASCII 字符时出现；升级 AstrBot 后无需重建角色记忆
+
 ## [3.0.0] - 2026-09-12
 
 ### 新增

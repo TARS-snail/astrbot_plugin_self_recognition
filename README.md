@@ -1,9 +1,11 @@
 # 角色认知插件
 
-[![Version](https://img.shields.io/badge/version-3.0.0-blue.svg)](https://github.com/TARS-snail/astrbot_plugin_self_recognition)
+[![Version](https://img.shields.io/badge/version-3.0.1-blue.svg)](https://github.com/TARS-snail/astrbot_plugin_self_recognition)
 [![AstrBot](https://img.shields.io/badge/AstrBot-4.27+-green.svg)](https://github.com/AstrBotDevs/AstrBot-desktop)
 
 > 让 AI 认识自己和其他角色的形象，自动识别图片中的角色并以自然方式回应
+>
+> v3.0.1：修复 AstrBot 4.29.0+ 上发送图片必定失败的问题（对话 ID 请求头编码）
 >
 > v3.0.0：主模型支持多模态时直接由主模型识图；同一角色可记住多个角度并在识别成功后自动强化；并提供 WebUI 角色管理页面
 
@@ -201,6 +203,9 @@ astrbot_plugin_self_recognition/
 
 ## 🔄 更新日志
 
+### v3.0.1
+- 🐛 **修复 AstrBot 4.29.0+ 发送图片必定失败**：图片回复把 `unified_msg_origin` 当成 `conversation_id` 传给模型，4.29.0 起该值会被写入 `x-astrbot-conversation-id` 请求头，平台实例 ID 含中文等非 ASCII 字符时 httpx 编码请求头直接报错，模型请求发不出去；现改为传当前对话的 cid（UUID），与 AstrBot 主流程一致
+
 ### v3.0.0
 - 🧠 **多模态主模型直连**：主模型支持多模态时，图片直接交给主模型识别与回复，不再经过视觉模型转述；未配置独立视觉模型也能正常使用
 - 🔁 **多角度强化**：同一角色可记住多个角度/画风，识别成功后自动把新角度写入记忆（相同角度去重、超出上限替换最早一条），越用越准
@@ -250,6 +255,10 @@ A: 可以尝试：
 - 提高相似度阈值（如 0.7）
 - 提供更多不同角度的形象图片
 - 确保视觉模型能正确识别二次元角色
+
+**Q: 升级 AstrBot 后发图片没反应，只回复"处理图片时出了点问题"？**
+
+A: 这是 AstrBot 4.29.0 起新增的会话 ID 请求头（`x-astrbot-conversation-id`）与 v3.0.0 及更早版本插件不兼容导致的：旧版插件把 `unified_msg_origin` 当作对话 ID 传给模型，平台实例 ID 含中文等非 ASCII 字符时 httpx 无法编码该请求头，模型请求发不出去。v3.0.1 已修复（改传对话 cid），升级插件即可，角色记忆无需重建。应急绕过：把平台实例 ID 改为纯英文。
 
 **Q: WebUI 里为什么看不到「角色管理」页面？**
 

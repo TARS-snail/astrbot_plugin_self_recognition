@@ -163,7 +163,7 @@ async def enforce_anchored_reply(
         context: AstrBot Context
         provider_id: 用于重写的聊天模型提供商 ID
         reply: 模型原始回复
-        conversation_id: 会话 ID（透传，保持与主流程一致）
+        conversation_id: 当前对话的 cid（UUID，可空；不能用 `unified_msg_origin`）
 
     Returns:
         处理后的回复

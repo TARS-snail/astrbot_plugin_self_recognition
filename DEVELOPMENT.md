@@ -171,8 +171,8 @@ prompt = build_vision_prompt(
 # 检查违规原因，合规返回 None
 violation = find_anchor_violation(reply)
 
-# 格式守卫：违规时重写 / 清理
-reply = await enforce_anchored_reply(self.context, provider_id, reply, conversation_id)
+# 格式守卫：违规时重写 / 清理（第 4 个参数是当前对话的 cid，取不到时可传 None）
+reply = await enforce_anchored_reply(self.context, provider_id, reply, curr_cid)
 ```
 
 ### 5. CharacterRecognizer (`recognizer.py`)
@@ -241,6 +241,9 @@ reply = await self_handler.generate_self_response(
 
 # 获取最近对话上下文
 context = await self_handler._get_recent_context(event, max_turns=5)
+
+# 获取当前对话的 cid（生成回复与锚定重写都要带上；不能传 unified_msg_origin）
+curr_cid = await self_handler._get_conversation_id(event)
 ```
 
 **构造方式（v3.0.0+）：**
@@ -259,6 +262,7 @@ SelfRecognitionHandler(
 - **多模态直连优先**：主模型支持多模态时把原图作为视觉输入直接交给主模型；主模型不支持多模态时才回退到视觉转述
 - **视觉转述**（非多模态）：将视觉模型识别结果以"你看到的画面：..."的方式传入，模拟 AI 亲眼看到场景
 - **锚定格式守卫**：`enforce_anchored_reply` 检查回复中的"图片/照片"等字样、特征标签与超长内容，违规时自动重写
+- **对话关联**：回复生成与锚定重写都带上当前对话的 cid（由 `_get_conversation_id()` 取得），便于在 AstrBot 侧把模型请求关联到具体对话
 - 自动获取最近 5 条对话历史，参照上下文生成回复
 - **保留角色设定**：图片分析信息作为用户消息的一部分传入，不覆盖系统提示词
   - LLM 保留原有的角色性格设定和语言风格约束
@@ -294,6 +298,9 @@ character_list = await character_handler.list_known_characters(event)
 
 # 获取最近对话上下文
 context = await character_handler._get_recent_context(event, max_turns=5)
+
+# 获取当前对话的 cid（生成回复与锚定重写都要带上；不能传 unified_msg_origin）
+curr_cid = await character_handler._get_conversation_id(event)
 ```
 
 **构造方式（v3.0.0+）：**
@@ -312,6 +319,7 @@ CharacterRecognitionHandler(
 - **多模态直连优先**：主模型支持多模态时把原图作为视觉输入直接交给主模型；主模型不支持多模态时才回退到视觉转述
 - **视觉转述**（非多模态）：将视觉模型识别结果以"你看到的画面：..."的方式传入，模拟 AI 亲眼看到场景
 - **锚定格式守卫**：`enforce_anchored_reply` 检查回复中的"图片/照片"等字样、特征标签与超长内容，违规时自动重写
+- **对话关联**：回复生成与锚定重写都带上当前对话的 cid（由 `_get_conversation_id()` 取得），便于在 AstrBot 侧把模型请求关联到具体对话
 - 自动获取最近 5 条对话历史，参照上下文生成回复
 - **保留角色设定**：图片分析信息作为用户消息的一部分传入，不覆盖系统提示词
   - LLM 保留原有的角色性格设定和语言风格约束
@@ -358,7 +366,7 @@ CharacterRecognitionHandler(
 | id | INT64 | 主键（自增） |
 | text | VARCHAR(2000) | 特征描述文本 |
 | embedding | FLOAT_VECTOR | 向量表示 |
-| session_id | VARCHAR(255) | 会话ID |
+| session_id | VARCHAR(255) | 记忆归属标识，存的是 `unified_msg_origin`（形如 `平台:消息类型:会话`），按用户会话隔离记忆；注意它不是对话 cid |
 | persona_id | VARCHAR(255) | 人设ID |
 | character_type | VARCHAR(50) | 角色类型（self/character） |
 | character_name | VARCHAR(255) | 角色名称 |
@@ -453,4 +461,5 @@ CharacterRecognitionHandler(
 2. **Milvus 认证**：根据部署方式选择正确的认证方式（Token 或用户名密码）
 3. **视觉模型**：主模型支持多模态时无需单独配置；否则必须通过 `vision_provider_id` 选择一个支持多模态的模型
 4. **会话隔离**：记忆数据按 `session_id` 隔离，不同用户的数据互不干扰
-5. **许可证合规**：本插件采用 AGPL-3.0 许可证，修改后若在网络服务中使用需公开源代码
+5. **对话关联用 cid，不要用 unified_msg_origin**：`llm_generate(conversation_id=...)` 需要的是对话 cid（`conversation_manager.get_curr_conversation_id(umo)` 返回的 UUID），AstrBot 会把它写进 `x-astrbot-conversation-id` 请求头。传入 `unified_msg_origin`（形如 `平台:消息类型:会话`）时，只要平台实例 ID 含非 ASCII 字符（如中文），httpx 对请求头做 ASCII 编码就会抛 `'ascii' codec can't encode characters in position 0-2`，模型请求根本发不出去——v3.0.1 之前"处理图片必失败"即由此引起
+6. **许可证合规**：本插件采用 AGPL-3.0 许可证，修改后若在网络服务中使用需公开源代码

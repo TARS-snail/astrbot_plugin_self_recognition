@@ -216,6 +216,27 @@ class SelfRecognitionHandler:
             logger.error(f"[角色认知] 获取上下文失败: {e}")
             return ""
 
+    async def _get_conversation_id(self, event: AstrMessageEvent) -> Optional[str]:
+        """
+        获取当前会话的对话 ID（cid），用于让 provider 请求关联到当前对话
+
+        注意：关联对话需要的是 cid（UUID），不能传 `event.unified_msg_origin`。
+
+        Args:
+            event: 消息事件
+
+        Returns:
+            当前对话的 cid；取不到时返回 None
+        """
+        try:
+            conv_mgr = self.context.conversation_manager
+            if not conv_mgr:
+                return None
+            return await conv_mgr.get_curr_conversation_id(event.unified_msg_origin)
+        except Exception as e:
+            logger.warning(f"[角色认知] 获取对话 ID 失败: {e}")
+            return None
+
     async def generate_self_response(
         self,
         event: AstrMessageEvent,
@@ -247,6 +268,7 @@ class SelfRecognitionHandler:
 
             # 获取最近对话上下文
             recent_context = await self._get_recent_context(event, max_turns=5)
+            curr_cid = await self._get_conversation_id(event)
 
             if multimodal:
                 # 主模型支持多模态：直接把图片作为视觉输入交给主模型
@@ -260,7 +282,7 @@ class SelfRecognitionHandler:
                     chat_provider_id=main_provider_id,
                     prompt=prompt,
                     image_urls=[img_base64],
-                    conversation_id=event.unified_msg_origin
+                    conversation_id=curr_cid
                 )
             else:
                 # 主模型不支持多模态：由视觉模型转述画面
@@ -279,13 +301,13 @@ class SelfRecognitionHandler:
                 llm_resp = await self.context.llm_generate(
                     chat_provider_id=provider_id,
                     prompt=prompt,
-                    conversation_id=event.unified_msg_origin
+                    conversation_id=curr_cid
                 )
 
             # 回复格式守卫：违反锚定格式时重写
             reply = (llm_resp.completion_text or "").strip()
             return await enforce_anchored_reply(
-                self.context, provider_id, reply, event.unified_msg_origin
+                self.context, provider_id, reply, curr_cid
             )
         except Exception as e:
             logger.error(f"[角色认知] LLM 生成回复失败: {e}")
