@@ -1,5 +1,12 @@
 # 更新日志
 
+## [3.0.2] - 2026-12-22
+
+### 修复
+- **修复 AstrBot 4.30.0+ 插件完全无法加载的问题**：`metadata.yaml` 的 `dependencies` 被写成了 pip 包列表（`pymilvus`、`aiohttp`），而 AstrBot 4.30.x 要求该字段仅用于声明 AstrBot 插件依赖，且必须是 `author/name: "版本范围"` 的映射，加载器因此抛出 `PluginDependencyError: Plugin dependencies must map author/name to a version range`，导致插件在 4.30.5 上加载失败（生产日志 `Failed to load plugin astrbot_plugin_self_recognition`）
+  - 移除 `metadata.yaml` 中错误的 `dependencies` 列表；第三方 Python 依赖继续由 `requirements.txt` 声明（`pymilvus>=2.3.0`、`aiohttp>=3.8.0`）
+  - 版本同步至 `metadata.yaml` / `main.py` / `README.md`
+
 ## [3.0.1] - 2026-10-15
 
 ### 修复

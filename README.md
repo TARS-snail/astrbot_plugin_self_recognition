@@ -1,9 +1,11 @@
 # 角色认知插件
 
-[![Version](https://img.shields.io/badge/version-3.0.1-blue.svg)](https://github.com/TARS-snail/astrbot_plugin_self_recognition)
+[![Version](https://img.shields.io/badge/version-3.0.2-blue.svg)](https://github.com/TARS-snail/astrbot_plugin_self_recognition)
 [![AstrBot](https://img.shields.io/badge/AstrBot-4.27+-green.svg)](https://github.com/AstrBotDevs/AstrBot-desktop)
 
 > 让 AI 认识自己和其他角色的形象，自动识别图片中的角色并以自然方式回应
+>
+> v3.0.2：修复 AstrBot 4.30.0+ 上插件因 `metadata.yaml` 依赖格式不合规而完全无法加载的问题
 >
 > v3.0.1：修复 AstrBot 4.29.0+ 上发送图片必定失败的问题（对话 ID 请求头编码）
 >
@@ -202,6 +204,9 @@ astrbot_plugin_self_recognition/
 ```
 
 ## 🔄 更新日志
+
+### v3.0.2
+- 🐛 **修复 AstrBot 4.30.0+ 插件无法加载**：`metadata.yaml` 的 `dependencies` 误写为 pip 包列表，4.30.x 要求该字段只能是 `author/name: "版本范围"` 的插件依赖映射，否则加载时报 `PluginDependencyError`；现已移除，Python 依赖仍由 `requirements.txt` 声明
 
 ### v3.0.1
 - 🐛 **修复 AstrBot 4.29.0+ 发送图片必定失败**：图片回复把 `unified_msg_origin` 当成 `conversation_id` 传给模型，4.29.0 起该值会被写入 `x-astrbot-conversation-id` 请求头，平台实例 ID 含中文等非 ASCII 字符时 httpx 编码请求头直接报错，模型请求发不出去；现改为传当前对话的 cid（UUID），与 AstrBot 主流程一致
