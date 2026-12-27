@@ -2,6 +2,7 @@
 Milvus 数据库管理模块
 负责 Milvus 连接、向量存储和检索
 """
+import asyncio
 import json
 import aiohttp
 from typing import List, Dict, Optional
@@ -21,62 +22,83 @@ class MilvusManager:
     
     def __init__(self, config: dict):
         """
-        初始化 Milvus 管理器
-        
+        初始化 Milvus 管理器（仅保存配置，不做网络连接，避免阻塞事件循环）
+
         Args:
             config: 插件配置字典
         """
-        # Milvus 配置 - 修复: 使用正确的配置键名 milvus_db_name
+        # Milvus 配置
         self.milvus_host = config.get("milvus_host", "localhost")
         self.milvus_port = config.get("milvus_port", 19530)
-        self.milvus_db_name = config.get("milvus_db_name", "default")  # 修复: 原来错误地使用了 milvus_db_id
+        self.milvus_db_name = config.get("milvus_db_name", "default")
         self.milvus_token = config.get("milvus_token", "")
         self.milvus_user = config.get("milvus_user", "")
         self.milvus_password = config.get("milvus_password", "")
         self.collection_name = config.get("collection_name", "self_recognition_memory")
-        
+
         # 向量模型配置
         self.custom_embedding_api_key = config.get("embedding_api_key", "")
         self.custom_embedding_api_base = config.get("embedding_api_base", "")
         self.custom_embedding_model = config.get("embedding_model", "text-embedding-v4")
         self.custom_embedding_dim = config.get("embedding_dim", 1024)
-        
+
         # 判断是否使用自定义向量模型
         self.use_custom_embedding = bool(self.custom_embedding_api_key)
-        
 
-        
-        # Milvus 连接状态
+        # Milvus 连接状态（初始化连接在 async initialize() 中进行）
         self._milvus_connected = False
         self._milvus_error = None
         self.collection = None
-        
-        # 尝试初始化连接
-        self._try_connect_milvus()
+        self._collection_loaded = False
+        self._connect_lock = None
     
     def _try_connect_milvus(self):
-        """尝试连接 Milvus，失败不阻止插件加载"""
+        """尝试连接 Milvus（同步，须在线程池中执行），失败不阻止插件运行"""
         try:
             self._connect_milvus()
             self._init_collection()
             self._milvus_connected = True
+            self._milvus_error = None
         except Exception as e:
+            self._milvus_connected = False
             self._milvus_error = str(e)
             logger.warning(f"[角色认知] Milvus 连接初始化失败，插件将加载但功能受限: {e}")
             logger.warning("[角色认知] 请检查 Milvus 配置和认证信息，修复后重启 AstrBot")
     
-    def _ensure_milvus_connected(self) -> bool:
-        """确保 Milvus 已连接，用于实际使用前检查"""
-        if self._milvus_connected:
+    def _get_connect_lock(self) -> asyncio.Lock:
+        if self._connect_lock is None:
+            self._connect_lock = asyncio.Lock()
+        return self._connect_lock
+
+    async def initialize(self) -> None:
+        """在异步生命周期中初始化 Milvus 连接（网络操作放入线程池）"""
+        async with self._get_connect_lock():
+            if self._milvus_connected:
+                return
+            await asyncio.to_thread(self._try_connect_milvus)
+
+    async def _ensure_milvus_connected_async(self) -> bool:
+        """确保 Milvus 已连接（异步封装，重连在线程池执行）"""
+        if self._milvus_connected and self.collection is not None:
             return True
-        
-        # 尝试重新连接
+        async with self._get_connect_lock():
+            if self._milvus_connected and self.collection is not None:
+                return True
+            return await asyncio.to_thread(self._ensure_milvus_connected_sync)
+
+    def _ensure_milvus_connected_sync(self) -> bool:
+        """确保 Milvus 已连接（同步，须在线程池中执行）"""
+        if self._milvus_connected and self.collection is not None:
+            return True
+
         try:
             self._connect_milvus()
             self._init_collection()
             self._milvus_connected = True
+            self._milvus_error = None
             return True
         except Exception as e:
+            self._milvus_error = str(e)
             logger.error(f"[角色认知] Milvus 连接失败: {e}")
             return False
     
@@ -117,6 +139,7 @@ class MilvusManager:
     
     def _init_collection(self):
         """初始化 Milvus 集合"""
+        self._collection_loaded = False
         embedding_dim = self._get_embedding_dim_from_config()
         
         if utility.has_collection(self.collection_name, using="default"):
@@ -223,27 +246,31 @@ class MilvusManager:
             raise
     
     async def add_memory(
-        self, 
-        text: str, 
-        session_id: str, 
+        self,
+        text: str,
+        session_id: str,
         character_type: str = "self",
         character_name: str = "",
         persona_id: str = ""
     ) -> bool:
         """
         添加记忆到 Milvus
-        
+
         Args:
             text: 特征描述文本
             session_id: 会话ID
             character_type: 角色类型 ("self" 或 "character")
             character_name: 角色名称
             persona_id: 人设ID
-            
+
         Returns:
             是否添加成功
         """
         try:
+            if not await self._ensure_milvus_connected_async():
+                logger.error("[角色认知] Milvus 未连接，无法添加记忆")
+                return False
+
             embedding = await self.get_embedding(text)
             import time
             data = [
@@ -255,8 +282,7 @@ class MilvusManager:
                 [character_name],
                 [int(time.time())]
             ]
-            self.collection.insert(data)
-            self.collection.flush()
+            await asyncio.to_thread(self._insert_records_sync, data, True)
             logger.info(f"[角色认知] 记忆添加成功: {text[:50]}...")
             return True
         except Exception as e:
@@ -264,58 +290,32 @@ class MilvusManager:
             return False
     
     async def search_memory(
-        self, 
-        query_text: str, 
-        session_id: str, 
+        self,
+        query_text: str,
+        session_id: str,
         character_type: str = None,
         top_k: int = 3
     ) -> List[Dict]:
         """
         搜索记忆
-        
+
         Args:
             query_text: 查询文本
             session_id: 会话ID
             character_type: 角色类型过滤 (可选)
             top_k: 返回结果数量
-            
+
         Returns:
             匹配的记忆列表
         """
         try:
             query_vec = await self.get_embedding(query_text)
-            search_params = {"metric_type": "IP", "params": {"nprobe": 10}}
-            self.collection.load()
-            
-            # 构建过滤表达式
-            expr_parts = [f'session_id == "{session_id}"']
-            if character_type:
-                expr_parts.append(f'character_type == "{character_type}"')
-            expr = " && ".join(expr_parts)
-            
-            results = self.collection.search(
-                data=[query_vec],
-                anns_field="embedding",
-                param=search_params,
-                limit=top_k,
-                expr=expr,
-                output_fields=["text", "session_id", "persona_id", "character_type", "character_name", "timestamp"]
+            if not await self._ensure_milvus_connected_async():
+                logger.error("[角色认知] Milvus 未连接，无法检索记忆")
+                return []
+            return await asyncio.to_thread(
+                self._search_sync, query_vec, session_id, character_type, top_k
             )
-            
-            memories = []
-            if results:
-                for hits in results:
-                    for hit in hits:
-                        memories.append({
-                            "text": hit.entity.get("text"),
-                            "score": hit.score,
-                            "session_id": hit.entity.get("session_id"),
-                            "persona_id": hit.entity.get("persona_id"),
-                            "character_type": hit.entity.get("character_type"),
-                            "character_name": hit.entity.get("character_name"),
-                            "timestamp": hit.entity.get("timestamp")
-                        })
-            return memories
         except Exception as e:
             logger.error(f"[角色认知] 检索失败: {e}")
             return []
@@ -328,46 +328,22 @@ class MilvusManager:
     ) -> List[Dict]:
         """
         直接查询记忆（不需要向量搜索，适用于列表查询等场景）
-        
+
         Args:
             session_id: 会话ID
             character_type: 角色类型过滤 (可选)
             limit: 返回结果数量
-            
+
         Returns:
             匹配的记忆列表
         """
         try:
-            if not self._ensure_milvus_connected():
+            if not await self._ensure_milvus_connected_async():
                 logger.error("[角色认知] Milvus 未连接，无法查询记忆")
                 return []
-            
-            self.collection.load()
-            
-            # 构建过滤表达式
-            expr_parts = [f'session_id == "{session_id}"']
-            if character_type:
-                expr_parts.append(f'character_type == "{character_type}"')
-            expr = " && ".join(expr_parts)
-            
-            results = self.collection.query(
-                expr=expr,
-                output_fields=["text", "session_id", "persona_id", "character_type", "character_name", "timestamp"],
-                limit=limit
+            return await asyncio.to_thread(
+                self._query_sync, session_id, character_type, limit
             )
-            
-            memories = []
-            if results:
-                for result in results:
-                    memories.append({
-                        "text": result.get("text"),
-                        "session_id": result.get("session_id"),
-                        "persona_id": result.get("persona_id"),
-                        "character_type": result.get("character_type"),
-                        "character_name": result.get("character_name"),
-                        "timestamp": result.get("timestamp")
-                    })
-            return memories
         except Exception as e:
             logger.error(f"[角色认知] 查询记忆失败: {e}")
             return []
@@ -390,39 +366,12 @@ class MilvusManager:
             匹配的记忆列表（含主键 id）
         """
         try:
-            if not self._ensure_milvus_connected():
+            if not await self._ensure_milvus_connected_async():
                 logger.error("[角色认知] Milvus 未连接，无法查询记忆")
                 return []
-            
-            self.collection.load()
-            
-            # 构建过滤表达式，无过滤条件时使用恒真表达式
-            expr_parts = []
-            if session_id:
-                expr_parts.append(f"session_id == {json.dumps(session_id, ensure_ascii=False)}")
-            if character_type:
-                expr_parts.append(f"character_type == {json.dumps(character_type, ensure_ascii=False)}")
-            expr = " && ".join(expr_parts) if expr_parts else "id >= 0"
-            
-            results = self.collection.query(
-                expr=expr,
-                output_fields=["id", "text", "session_id", "persona_id", "character_type", "character_name", "timestamp"],
-                limit=limit
+            return await asyncio.to_thread(
+                self._query_all_sync, character_type, session_id, limit
             )
-            
-            memories = []
-            if results:
-                for result in results:
-                    memories.append({
-                        "id": result.get("id"),
-                        "text": result.get("text"),
-                        "session_id": result.get("session_id"),
-                        "persona_id": result.get("persona_id"),
-                        "character_type": result.get("character_type"),
-                        "character_name": result.get("character_name"),
-                        "timestamp": result.get("timestamp")
-                    })
-            return memories
         except Exception as e:
             logger.error(f"[角色认知] 查询全部记忆失败: {e}")
             return []
@@ -438,31 +387,10 @@ class MilvusManager:
             记忆字典，不存在或出错时返回 None
         """
         try:
-            if not self._ensure_milvus_connected():
+            if not await self._ensure_milvus_connected_async():
                 logger.error("[角色认知] Milvus 未连接，无法查询记忆")
                 return None
-            
-            self.collection.load()
-            
-            results = self.collection.query(
-                expr=f"id == {int(memory_id)}",
-                output_fields=["id", "text", "session_id", "persona_id", "character_type", "character_name", "timestamp"],
-                limit=1
-            )
-            
-            if not results:
-                return None
-            
-            result = results[0]
-            return {
-                "id": result.get("id"),
-                "text": result.get("text"),
-                "session_id": result.get("session_id"),
-                "persona_id": result.get("persona_id"),
-                "character_type": result.get("character_type"),
-                "character_name": result.get("character_name"),
-                "timestamp": result.get("timestamp")
-            }
+            return await asyncio.to_thread(self._get_by_id_sync, memory_id)
         except Exception as e:
             logger.error(f"[角色认知] 按 ID 查询记忆失败: {e}")
             return None
@@ -482,27 +410,26 @@ class MilvusManager:
             if not ids:
                 logger.warning("[角色认知] 删除记忆时未提供有效 ID")
                 return 0
-            
-            if not self._ensure_milvus_connected():
+
+            if not await self._ensure_milvus_connected_async():
                 logger.error("[角色认知] Milvus 未连接，无法删除记忆")
                 return 0
-            
+
             normalized_ids = []
             for memory_id in ids:
                 try:
                     normalized_ids.append(int(memory_id))
                 except (TypeError, ValueError):
                     logger.warning(f"[角色认知] 忽略无效的记忆 ID: {memory_id}")
-            
+
             if not normalized_ids:
                 return 0
-            
-            expr = f"id in [{','.join(str(memory_id) for memory_id in normalized_ids)}]"
-            self.collection.delete(expr)
-            if flush:
-                self.collection.flush()
+
+            deleted = await asyncio.to_thread(
+                self._delete_sync, normalized_ids, flush
+            )
             logger.info(f"[角色认知] 已删除 {len(normalized_ids)} 条记忆: {normalized_ids}")
-            return len(normalized_ids)
+            return deleted
         except Exception as e:
             logger.error(f"[角色认知] 删除记忆失败: {e}")
             return 0
@@ -597,7 +524,7 @@ class MilvusManager:
             if not embedding:
                 logger.warning("[角色认知] 写入记忆的向量为空")
                 return False
-            if not self._ensure_milvus_connected():
+            if not await self._ensure_milvus_connected_async():
                 logger.error("[角色认知] Milvus 未连接，无法写入记忆")
                 return False
 
@@ -611,9 +538,7 @@ class MilvusManager:
                 [character_name],
                 [int(time.time())]
             ]
-            self.collection.insert(data)
-            if flush:
-                self.collection.flush()
+            await asyncio.to_thread(self._insert_records_sync, data, flush)
             logger.info(f"[角色认知] 记忆添加成功（复用向量）: {text[:50]}...")
             return True
         except Exception as e:
@@ -651,74 +576,12 @@ class MilvusManager:
             return []
 
         try:
-            if not self._ensure_milvus_connected():
+            if not await self._ensure_milvus_connected_async():
                 logger.error("[角色认知] Milvus 未连接，无法检索")
                 return []
-
-            self.collection.load()
-
-            expr = self._session_expr(session_id)
-            search_params = {"metric_type": "IP", "params": {"nprobe": 10}}
-            output_fields = ["id", "text", "session_id", "persona_id", "character_type", "character_name", "timestamp"]
-
-            try:
-                results = self.collection.search(
-                    data=[query_vec],
-                    anns_field="embedding",
-                    param=search_params,
-                    limit=max_groups,
-                    expr=expr,
-                    output_fields=output_fields,
-                    group_by_field="character_name",
-                    group_size=group_size
-                )
-            except Exception as e:
-                logger.warning(f"[角色认知] 分组检索不可用，退回普通检索: {e}")
-                results = self.collection.search(
-                    data=[query_vec],
-                    anns_field="embedding",
-                    param=search_params,
-                    limit=max_groups * group_size,
-                    expr=expr,
-                    output_fields=output_fields
-                )
-
-            groups: Dict[tuple, Dict] = {}
-            for hits in results or []:
-                for hit in hits:
-                    entity = hit.entity
-                    ctype = entity.get("character_type") or ""
-                    cname = entity.get("character_name") or ""
-                    raw_score = getattr(hit, "score", None)
-                    if raw_score is None:
-                        raw_score = hit.distance
-                    score = float(raw_score)
-
-                    key = (ctype, cname)
-                    group = groups.get(key)
-                    if group is None:
-                        group = {
-                            "character_type": ctype,
-                            "character_name": cname,
-                            "best_score": score,
-                            "prototypes": []
-                        }
-                        groups[key] = group
-
-                    group["prototypes"].append({
-                        "id": entity.get("id"),
-                        "text": entity.get("text") or "",
-                        "score": score,
-                        "timestamp": entity.get("timestamp"),
-                        "persona_id": entity.get("persona_id")
-                    })
-                    if score > group["best_score"]:
-                        group["best_score"] = score
-
-            ordered = sorted(groups.values(), key=lambda g: g["best_score"], reverse=True)[:max_groups]
-            for group in ordered:
-                group["prototypes"].sort(key=lambda p: p["score"], reverse=True)
-            return ordered
+            return await asyncio.to_thread(
+                self._search_grouped_sync, query_vec, session_id, max_groups, group_size
+            )
         except Exception as e:
             logger.error(f"[角色认知] 分组检索失败: {e}")
             return []
@@ -745,39 +608,17 @@ class MilvusManager:
             原型列表（按时间升序）
         """
         try:
-            if not self._ensure_milvus_connected():
+            if not await self._ensure_milvus_connected_async():
                 logger.error("[角色认知] Milvus 未连接，无法查询原型")
                 return []
-
-            self.collection.load()
-
-            expr = " && ".join([
-                self._session_expr(session_id),
-                f"character_type == {json.dumps(character_type, ensure_ascii=False)}",
-                f"character_name == {json.dumps(character_name or '', ensure_ascii=False)}"
-            ])
-            fields = ["id", "text", "session_id", "persona_id", "character_type", "character_name", "timestamp"]
-            if with_embedding:
-                fields.append("embedding")
-
-            results = self.collection.query(expr=expr, output_fields=fields, limit=limit)
-
-            memories = []
-            for result in results or []:
-                item = {
-                    "id": result.get("id"),
-                    "text": result.get("text") or "",
-                    "session_id": result.get("session_id"),
-                    "persona_id": result.get("persona_id"),
-                    "character_type": result.get("character_type"),
-                    "character_name": result.get("character_name"),
-                    "timestamp": result.get("timestamp")
-                }
-                if with_embedding:
-                    item["embedding"] = result.get("embedding")
-                memories.append(item)
-            memories.sort(key=lambda m: m.get("timestamp") or 0)
-            return memories
+            return await asyncio.to_thread(
+                self._query_prototypes_sync,
+                session_id,
+                character_type,
+                character_name,
+                with_embedding,
+                limit,
+            )
         except Exception as e:
             logger.error(f"[角色认知] 查询角色原型失败: {e}")
             return []
@@ -808,9 +649,263 @@ class MilvusManager:
         return self._milvus_error
     
     def disconnect(self):
-        """断开 Milvus 连接"""
+        """断开 Milvus 连接（同步）"""
         try:
             connections.disconnect("default")
             logger.info("[角色认知] Milvus 连接已断开")
-        except:
+        except Exception:
             pass
+        finally:
+            self._milvus_connected = False
+            self._collection_loaded = False
+
+    async def disconnect_async(self):
+        """异步断开 Milvus 连接（网络操作放入线程池）"""
+        await asyncio.to_thread(self.disconnect)
+        self.collection = None
+
+    def _load_collection_sync(self):
+        """加载集合（同步，仅首次使用时执行一次）"""
+        if not self._collection_loaded:
+            self.collection.load()
+            self._collection_loaded = True
+
+    def _insert_records_sync(self, data: list, flush: bool):
+        """写入记录（同步，须在线程池中执行）"""
+        self.collection.insert(data)
+        if flush:
+            self.collection.flush()
+
+    def _search_sync(self, query_vec: List[float], session_id: str, character_type: Optional[str], top_k: int) -> List[Dict]:
+        """向量检索（同步，须在线程池中执行）"""
+        self._load_collection_sync()
+        search_params = {"metric_type": "IP", "params": {"nprobe": 10}}
+
+        expr_parts = [f'session_id == "{session_id}"']
+        if character_type:
+            expr_parts.append(f'character_type == "{character_type}"')
+        expr = " && ".join(expr_parts)
+
+        results = self.collection.search(
+            data=[query_vec],
+            anns_field="embedding",
+            param=search_params,
+            limit=top_k,
+            expr=expr,
+            output_fields=["text", "session_id", "persona_id", "character_type", "character_name", "timestamp"]
+        )
+
+        memories = []
+        if results:
+            for hits in results:
+                for hit in hits:
+                    memories.append({
+                        "text": hit.entity.get("text"),
+                        "score": hit.score,
+                        "session_id": hit.entity.get("session_id"),
+                        "persona_id": hit.entity.get("persona_id"),
+                        "character_type": hit.entity.get("character_type"),
+                        "character_name": hit.entity.get("character_name"),
+                        "timestamp": hit.entity.get("timestamp")
+                    })
+        return memories
+
+    def _query_sync(self, session_id: str, character_type: Optional[str], limit: int) -> List[Dict]:
+        """按会话直接查询（同步，须在线程池中执行）"""
+        self._load_collection_sync()
+
+        expr_parts = [f'session_id == "{session_id}"']
+        if character_type:
+            expr_parts.append(f'character_type == "{character_type}"')
+        expr = " && ".join(expr_parts)
+
+        results = self.collection.query(
+            expr=expr,
+            output_fields=["text", "session_id", "persona_id", "character_type", "character_name", "timestamp"],
+            limit=limit
+        )
+
+        memories = []
+        if results:
+            for result in results:
+                memories.append({
+                    "text": result.get("text"),
+                    "session_id": result.get("session_id"),
+                    "persona_id": result.get("persona_id"),
+                    "character_type": result.get("character_type"),
+                    "character_name": result.get("character_name"),
+                    "timestamp": result.get("timestamp")
+                })
+        return memories
+
+    def _query_all_sync(self, character_type: Optional[str], session_id: Optional[str], limit: int) -> List[Dict]:
+        """跨会话直接查询（同步，须在线程池中执行）"""
+        self._load_collection_sync()
+
+        expr_parts = []
+        if session_id:
+            expr_parts.append(f"session_id == {json.dumps(session_id, ensure_ascii=False)}")
+        if character_type:
+            expr_parts.append(f"character_type == {json.dumps(character_type, ensure_ascii=False)}")
+        expr = " && ".join(expr_parts) if expr_parts else "id >= 0"
+
+        results = self.collection.query(
+            expr=expr,
+            output_fields=["id", "text", "session_id", "persona_id", "character_type", "character_name", "timestamp"],
+            limit=limit
+        )
+
+        memories = []
+        if results:
+            for result in results:
+                memories.append({
+                    "id": result.get("id"),
+                    "text": result.get("text"),
+                    "session_id": result.get("session_id"),
+                    "persona_id": result.get("persona_id"),
+                    "character_type": result.get("character_type"),
+                    "character_name": result.get("character_name"),
+                    "timestamp": result.get("timestamp")
+                })
+        return memories
+
+    def _get_by_id_sync(self, memory_id: int) -> Optional[Dict]:
+        """按主键查询单条（同步，须在线程池中执行）"""
+        self._load_collection_sync()
+        results = self.collection.query(
+            expr=f"id == {int(memory_id)}",
+            output_fields=["id", "text", "session_id", "persona_id", "character_type", "character_name", "timestamp"],
+            limit=1
+        )
+        if not results:
+            return None
+        result = results[0]
+        return {
+            "id": result.get("id"),
+            "text": result.get("text"),
+            "session_id": result.get("session_id"),
+            "persona_id": result.get("persona_id"),
+            "character_type": result.get("character_type"),
+            "character_name": result.get("character_name"),
+            "timestamp": result.get("timestamp")
+        }
+
+    def _delete_sync(self, normalized_ids: List[int], flush: bool) -> int:
+        """批量删除记录（同步，须在线程池中执行）"""
+        expr = f"id in [{','.join(str(memory_id) for memory_id in normalized_ids)}]"
+        self.collection.delete(expr)
+        if flush:
+            self.collection.flush()
+        return len(normalized_ids)
+
+    def _search_grouped_sync(
+        self,
+        query_vec: List[float],
+        session_id: str,
+        max_groups: int,
+        group_size: int,
+    ) -> List[Dict]:
+        """分组检索（同步，须在线程池中执行）"""
+        self._load_collection_sync()
+
+        expr = self._session_expr(session_id)
+        search_params = {"metric_type": "IP", "params": {"nprobe": 10}}
+        output_fields = ["id", "text", "session_id", "persona_id", "character_type", "character_name", "timestamp"]
+
+        try:
+            results = self.collection.search(
+                data=[query_vec],
+                anns_field="embedding",
+                param=search_params,
+                limit=max_groups,
+                expr=expr,
+                output_fields=output_fields,
+                group_by_field="character_name",
+                group_size=group_size
+            )
+        except Exception as e:
+            logger.warning(f"[角色认知] 分组检索不可用，退回普通检索: {e}")
+            results = self.collection.search(
+                data=[query_vec],
+                anns_field="embedding",
+                param=search_params,
+                limit=max_groups * group_size,
+                expr=expr,
+                output_fields=output_fields
+            )
+
+        groups: Dict[tuple, Dict] = {}
+        for hits in results or []:
+            for hit in hits:
+                entity = hit.entity
+                ctype = entity.get("character_type") or ""
+                cname = entity.get("character_name") or ""
+                raw_score = getattr(hit, "score", None)
+                if raw_score is None:
+                    raw_score = hit.distance
+                score = float(raw_score)
+
+                key = (ctype, cname)
+                group = groups.get(key)
+                if group is None:
+                    group = {
+                        "character_type": ctype,
+                        "character_name": cname,
+                        "best_score": score,
+                        "prototypes": []
+                    }
+                    groups[key] = group
+
+                group["prototypes"].append({
+                    "id": entity.get("id"),
+                    "text": entity.get("text") or "",
+                    "score": score,
+                    "timestamp": entity.get("timestamp"),
+                    "persona_id": entity.get("persona_id")
+                })
+                if score > group["best_score"]:
+                    group["best_score"] = score
+
+        ordered = sorted(groups.values(), key=lambda g: g["best_score"], reverse=True)[:max_groups]
+        for group in ordered:
+            group["prototypes"].sort(key=lambda p: p["score"], reverse=True)
+        return ordered
+
+    def _query_prototypes_sync(
+        self,
+        session_id: str,
+        character_type: str,
+        character_name: str,
+        with_embedding: bool,
+        limit: int,
+    ) -> List[Dict]:
+        """查询角色原型（同步，须在线程池中执行）"""
+        self._load_collection_sync()
+
+        expr = " && ".join([
+            self._session_expr(session_id),
+            f"character_type == {json.dumps(character_type, ensure_ascii=False)}",
+            f"character_name == {json.dumps(character_name or '', ensure_ascii=False)}"
+        ])
+        fields = ["id", "text", "session_id", "persona_id", "character_type", "character_name", "timestamp"]
+        if with_embedding:
+            fields.append("embedding")
+
+        results = self.collection.query(expr=expr, output_fields=fields, limit=limit)
+
+        memories = []
+        for result in results or []:
+            item = {
+                "id": result.get("id"),
+                "text": result.get("text") or "",
+                "session_id": result.get("session_id"),
+                "persona_id": result.get("persona_id"),
+                "character_type": result.get("character_type"),
+                "character_name": result.get("character_name"),
+                "timestamp": result.get("timestamp")
+            }
+            if with_embedding:
+                item["embedding"] = result.get("embedding")
+            memories.append(item)
+        memories.sort(key=lambda m: m.get("timestamp") or 0)
+        return memories

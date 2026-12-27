@@ -1,9 +1,11 @@
 # 角色认知插件
 
-[![Version](https://img.shields.io/badge/version-3.0.2-blue.svg)](https://github.com/TARS-snail/astrbot_plugin_self_recognition)
+[![Version](https://img.shields.io/badge/version-3.0.3-blue.svg)](https://github.com/TARS-snail/astrbot_plugin_self_recognition)
 [![AstrBot](https://img.shields.io/badge/AstrBot-4.27+-green.svg)](https://github.com/AstrBotDevs/AstrBot-desktop)
 
 > 让 AI 认识自己和其他角色的形象，自动识别图片中的角色并以自然方式回应
+>
+> v3.0.3：Milvus 所有网络 I/O 改到线程池异步执行，消除事件循环阻塞，通过 AstrBot 官方市场自动化检查
 >
 > v3.0.2：修复 AstrBot 4.30.0+ 上插件因 `metadata.yaml` 依赖格式不合规而完全无法加载的问题
 >
@@ -36,6 +38,7 @@
 2. **Milvus 向量数据库**
    - 本地部署：[Milvus 安装文档](https://milvus.io/docs/install_standalone-docker.md)
    - 云服务：[Zilliz Cloud](https://zilliz.com/)
+   - v3.0.3 起所有 Milvus 连接与读写均在线程池异步执行，Milvus 暂不可达不会阻塞 AstrBot 事件循环，恢复后自动重连
 
 3. **视觉模型（二选一）**
    - **推荐**：主模型本身支持多模态（看图），插件会直接使用主模型识别图片
@@ -204,6 +207,10 @@ astrbot_plugin_self_recognition/
 ```
 
 ## 🔄 更新日志
+
+### v3.0.3
+- 🚀 **Milvus 全面异步化（消除事件循环阻塞）**：`__init__` 不再同步连接 Milvus，连接/建集合移至 `async initialize()` 并在线程池执行；写入、查询、分组检索（含回退）、删除、断开连接全部通过 `asyncio.to_thread` 执行，满足 AstrBot 官方插件市场阻塞检查
+- 🔄 **按需自动重连**：连接检查与重连封装在 `_ensure_milvus_connected_async()`（带并发锁），Milvus 暂时不可达不影响插件加载，恢复后自动重连；`collection.load()` 改为仅首次使用时执行一次，减少热路径多余请求
 
 ### v3.0.2
 - 🐛 **修复 AstrBot 4.30.0+ 插件无法加载**：`metadata.yaml` 的 `dependencies` 误写为 pip 包列表，4.30.x 要求该字段只能是 `author/name: "版本范围"` 的插件依赖映射，否则加载时报 `PluginDependencyError`；现已移除，Python 依赖仍由 `requirements.txt` 声明

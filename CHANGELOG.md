@@ -1,5 +1,16 @@
 # 更新日志
 
+## [3.0.3] - 2026-12-27
+
+### 修复
+- **消除 Milvus 同步 I/O 阻塞 asyncio 事件循环的问题**（修复 AstrBot 官方插件市场自动化阻塞检查的 4 项报错）
+  - `MilvusManager.__init__` 只做配置与状态初始化，不再同步连接 Milvus；连接与集合初始化移至 `async initialize()`，由插件新增的 AstrBot 生命周期 `async initialize(self)` 调用，内部通过 `asyncio.to_thread` 在线程池执行
+  - `add_memory`、`add_memory_with_embedding` 中的 `collection.insert()` / `flush()` 改为在线程池执行
+  - `search_memory`、`query_memories`、`query_all_memories`、`get_memory_by_id`、`query_prototypes`、`delete_memories` 中的 `load` / `search` / `query` / `delete` / `flush` 统一收进同步辅助函数并用 `asyncio.to_thread` 调用
+  - 识别热路径 `search_grouped`（含分组不可用时的普通检索回退）整体放入 `asyncio.to_thread` 执行；`_load_collection_sync()` 保证集合只在首次使用时 `load()` 一次，不再每次查询重复 `load`
+  - 连接检查与断线重连改走 `_ensure_milvus_connected_async()`（内部线程池重连 + `asyncio.Lock` 防并发重复重连）；Milvus 启动时不可达或后续恢复时，插件无需重启即可按需自动重连
+  - 卸载时 `terminate()` 改为 `await self.milvus_manager.disconnect_async()`，断开连接同样在线程池执行
+
 ## [3.0.2] - 2026-12-22
 
 ### 修复

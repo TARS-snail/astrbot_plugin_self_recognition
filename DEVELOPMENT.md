@@ -35,6 +35,13 @@ astrbot_plugin_self_recognition/
 
 负责 Milvus 向量数据库的连接、管理和操作。
 
+**生命周期与异步模型（v3.0.3 起）：**
+- `__init__` 只保存配置与初始化状态，**不做任何 Milvus 网络连接**；插件 `main.py` 的 `async def initialize(self)` 调用 `await self.milvus_manager.initialize()` 完成首次连接与集合初始化
+- `pymilvus` 的 `connections` / `Collection` 是同步 ORM 客户端，所有 `connect` / `has_collection` / `load` / `search` / `query` / `insert` / `flush` / `delete` / `disconnect` 调用都只写在 `_xxx_sync` 同步辅助方法里，由 `async` 方法通过 `await asyncio.to_thread(...)` 在线程池执行，禁止在 `async def` 中直接调用
+- 集合通过 `_load_collection_sync()` 在首次使用时加载一次（`_collection_loaded` 标记），不在每次检索前重复 `load()`
+- 连接检查与自动重连统一用 `await self._ensure_milvus_connected_async()`（内部加 `asyncio.Lock` 并在 `to_thread` 中执行 `_ensure_milvus_connected_sync()`），Milvus 启动时不可达不阻塞插件加载，恢复后按需自动重连
+- 插件卸载时在 `terminate()` 中调用 `await self.milvus_manager.disconnect_async()`
+
 **主要功能：**
 - Milvus 数据库连接和认证
 - 向量集合的创建和管理
@@ -45,6 +52,12 @@ astrbot_plugin_self_recognition/
 
 **关键方法：**
 ```python
+# 初始化 Milvus 连接（由插件 async initialize() 调用）
+await milvus_manager.initialize()
+
+# 卸载时断开连接（由插件 async terminate() 调用）
+await milvus_manager.disconnect_async()
+
 # 添加记忆（内部调用向量模型计算向量）
 await milvus_manager.add_memory(
     text="特征描述",
@@ -462,4 +475,5 @@ CharacterRecognitionHandler(
 3. **视觉模型**：主模型支持多模态时无需单独配置；否则必须通过 `vision_provider_id` 选择一个支持多模态的模型
 4. **会话隔离**：记忆数据按 `session_id` 隔离，不同用户的数据互不干扰
 5. **对话关联用 cid，不要用 unified_msg_origin**：`llm_generate(conversation_id=...)` 需要的是对话 cid（`conversation_manager.get_curr_conversation_id(umo)` 返回的 UUID），AstrBot 会把它写进 `x-astrbot-conversation-id` 请求头。传入 `unified_msg_origin`（形如 `平台:消息类型:会话`）时，只要平台实例 ID 含非 ASCII 字符（如中文），httpx 对请求头做 ASCII 编码就会抛 `'ascii' codec can't encode characters in position 0-2`，模型请求根本发不出去——v3.0.1 之前"处理图片必失败"即由此引起
-6. **许可证合规**：本插件采用 AGPL-3.0 许可证，修改后若在网络服务中使用需公开源代码
+6. **Milvus 网络操作不得阻塞事件循环**：新增 Milvus 操作时写在 `_xxx_sync` 同步方法中并通过 `asyncio.to_thread` 调用；不要在 `async def` 或 `__init__` 中直接调用 `connections.connect`、`Collection` 的 `load/insert/search/query/flush/delete` 等方法，否则无法通过 AstrBot 官方市场的阻塞检查
+7. **许可证合规**：本插件采用 AGPL-3.0 许可证，修改后若在网络服务中使用需公开源代码
